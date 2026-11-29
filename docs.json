@@ -24,6 +24,12 @@
           "terms-of-service",
           "privacy-policy"
         ]
+      },
+      {
+        "group": "Developer Guidence",
+        "pages": [
+          "developer-guidance/focus-lockdown-mode"
+        ]
       }
     ]
   },

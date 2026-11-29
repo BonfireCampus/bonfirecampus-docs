@@ -1,0 +1,132 @@
+---
+title: "Adding Bonfire Focus Lockdown Mode"
+sidebarTitle: "Bonfire Focus; Lockdown Mode"
+description: "Integrate an approved Bonfire Campus page with the Focus task window, handle consent and exit results, and test lockdown without bypassing safeguards."
+keywords:
+  - "Bonfire Focus"
+  - "lockdown"
+  - "task window"
+  - "extension"
+  - "postMessage"
+verification:
+  status: "not_verified"
+  by:
+    type: "user"
+    id: "6abc5b91c5c7b681c481dee8"
+  at: "2026-11-29T01:53:08.931Z"
+---
+
+<Info>
+  This article is for developers only, for Bonfire Campus Focus Extension, view [About Bonfire Campus](/quickstart) instead.
+</Info>
+
+Bonfire Focus lets an approved HTTPS page request a separate task window after a student starts a Focus timer. This guide explains the page message contract, the consent flow, and how to close the task window safely.
+
+## Requirements
+
+- The Bonfire Focus Chrome extension must be installed and enabled.
+- For production requests, the extension must be paired and the student's Focus timer must be active.
+- The page must run on an HTTPS origin approved by Focus. The requested task page stays on the same origin as the requesting page.
+- The requesting page must have the Bonfire Focus site bridge. The Chrome Web Store build scopes that bridge to `https://bonfirecampus.com/*`.
+
+A page request does not start or extend a timer. The student chooses the timer in the extension. Focus shows its own confirmation prompt for each lockdown request, and the page cannot suppress or approve that prompt.
+
+## Request lockdown
+
+Send a same-window, same-origin message with a unique request ID. Register the listener before sending the request so you do not miss the extension's response.
+
+```javascript
+function requestFocus(action = "open") {
+  return new Promise((resolve, reject) => {
+    const requestId = crypto.randomUUID();
+    let timeoutId;
+
+    const cleanup = () => {
+      window.removeEventListener("message", onMessage);
+      window.clearTimeout(timeoutId);
+    };
+
+    const onMessage = (event) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      const data = event.data;
+      if (data?.source !== "bonfire-focus-extension" || data.requestId !== requestId) return;
+
+      if (data.pending) {
+        showFocusStatus("Waiting for the student to respond to Focus.");
+        return;
+      }
+
+      cleanup();
+      if (!data.ok) {
+        reject(new Error(data.error || "Bonfire Focus could not complete the request."));
+        return;
+      }
+      resolve(data);
+    };
+
+    window.addEventListener("message", onMessage);
+    timeoutId = window.setTimeout(() => {
+      cleanup();
+      reject(new Error("No final response was received from Bonfire Focus."));
+    }, 95_000);
+
+    window.postMessage(
+      { source: "bonfire-focus-site", action, requestId },
+      window.location.origin,
+    );
+  });
+}
+
+// Call from the page that should open as the Focus task.
+requestFocus("open").then((result) => {
+  if (result.decision === "accepted") {
+    showFocusStatus("Focus opened the task window.");
+  } else {
+    showFocusStatus("The lockdown request was not accepted.");
+  }
+}).catch((error) => {
+  showFocusStatus(error.message);
+});
+```
+
+`showFocusStatus` is an application function in this example. Replace it with your page's own status UI.
+
+## Handle the response
+
+The site bridge first returns `{ pending: true }` while the confirmation is open. Keep the request listener active until a final response arrives. Final responses include a `decision` such as `accepted`, `declined`, `cancelled`, `expired`, or `error`. The response includes the matching `requestId` and an `ok` flag; an error may include a short `error` message.
+
+| Result | Meaning |
+| --- | --- |
+| `accepted` | The student accepted and Focus opened the task window. |
+| `declined` | The student declined. The task window was not opened. |
+| `cancelled` | Focus cancelled before approval, such as when the prompt was closed or the timer/session ended. |
+| `expired` | The request or its timer authorization expired before approval. |
+| `error` | Focus could not complete the request. Show the returned error without treating the request as approved. |
+
+Focus confirmation requests expire after 90 seconds. The example's 95-second timeout is only a page-side fallback for a missing final response.
+
+## Close lockdown
+
+When the task is complete, send `action: "close"` from the task page using the same helper:
+
+```javascript
+requestFocus("close").then((result) => {
+  if (result.decision === "closed") {
+    showFocusStatus("Focus closed the task window.");
+  }
+}).catch((error) => showFocusStatus(error.message));
+```
+
+Focus accepts a close request only from the task window on the same approved origin. Closing lockdown does not end or shorten the student's timer. The timer's website allowlist remains active until its deadline.
+
+## What the extension does
+
+After the student accepts, Focus parks other tabs in a minimized holding window and opens the requested task page in a separate window. The existing pages remain loaded, including unsaved state. Focus returns them to their original windows when lockdown ends. If the task tab or task window is closed during lockdown, Focus reopens it. An authorized close request or timer expiry releases the task window and restores the parked tabs.
+
+Focus does not request Chrome's broad `tabs` permission and does not read or store other tabs' URLs. Do not build integrations that expect a list of the student's tabs or treat a page-level response as proof of exam integrity.
+
+## Test in development
+
+Use [https://bonfirecampus.com/developers/focus-lockdowndebugger](https://bonfirecampus.com/developers/focus-lockdowndebugger) in the Bonfire Campus development preview with the development test ZIP installed. The test page exercises the same consent and tab-parking flow without requiring an active timer. The Chrome Web Store package excludes this route and the development origin.
+
+The development test does not certify production behavior on managed Chrome. For school deployments, administrators should test the published extension under their managed Chrome policies before relying on it for an assessment.
