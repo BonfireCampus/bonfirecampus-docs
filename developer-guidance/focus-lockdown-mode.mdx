@@ -84,7 +84,7 @@ The site bridge first returns `{ pending: true }` while the confirmation is open
 | --- | --- |
 | `accepted` | The student accepted and Focus opened the task window. |
 | `declined` | The student declined. The task window was not opened. |
-| `cancelled` | The prompt was closed, or the requesting page was no longer available. |
+| `cancelled` | Focus cancelled before approval, such as when the prompt was closed or the timer/session ended. |
 | `expired` | The request or its timer authorization expired before approval. |
 | `error` | Focus could not complete the request. Show the returned error without treating the request as approved. |
 
